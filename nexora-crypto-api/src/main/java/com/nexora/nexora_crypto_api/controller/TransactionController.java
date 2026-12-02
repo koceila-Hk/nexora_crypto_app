@@ -16,6 +16,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 @RestController
 @RequestMapping(value = "/api/transaction")
@@ -26,29 +27,38 @@ public class TransactionController {
 
     private static final Logger logger = LoggerFactory.getLogger(TransactionController.class);
 
-    @PostMapping("/buy")
-    public ResponseEntity<ApiResponse> buyCrypto(@Valid @RequestBody TransactionDto request, @AuthenticationPrincipal User currentUser) {
-        // L'utilisateur est celui du JWT, jamais celui envoyé par le client
+    /**
+     * Achat ou vente d'une cryptomonnaie, selon le champ "type" du corps : "BUY" ou "SELL".
+     * L'utilisateur est toujours celui du JWT, jamais celui envoyé par le client.
+     */
+    @PostMapping
+    public ResponseEntity<ApiResponse> executeTransaction(@Valid @RequestBody TransactionDto request, @AuthenticationPrincipal User currentUser) {
         request.setUserId(currentUser.getId());
-        try {
-            transactionService.buyCrypto(request);
-            logger.info("Buy crypto successful: {}", request.getCryptoName());
-            return ResponseEntity.ok(new ApiResponse("Successful purchase !"));
-        } catch (RuntimeException e) {
-            logger.warn("Buy crypto failed: {}, errorMessage: {}", request.getCryptoName(),e.getMessage());
-            return ResponseEntity.badRequest().body(new ApiResponse(e.getMessage()));
-        }
-    }
+        String type = request.getType() == null ? "" : request.getType().trim().toUpperCase();
+        request.setType(type);
 
-    @PostMapping("/sell")
-    public ResponseEntity<ApiResponse> sellCrypto(@Valid @RequestBody TransactionDto request, @AuthenticationPrincipal User currentUser) {
-        request.setUserId(currentUser.getId());
+        Consumer<TransactionDto> action;
+        String successMessage;
+        switch (type) {
+            case "BUY" -> {
+                action = transactionService::buyCrypto;
+                successMessage = "Successful purchase !";
+            }
+            case "SELL" -> {
+                action = transactionService::sellCrypto;
+                successMessage = "Successful sale !";
+            }
+            default -> {
+                return ResponseEntity.badRequest().body(new ApiResponse("Type de transaction invalide"));
+            }
+        }
+
         try {
-            transactionService.sellCrypto(request);
-            logger.info("Sell crypto successful: {}", request.getCryptoName());
-            return ResponseEntity.ok(new ApiResponse("Successful sale !"));
+            action.accept(request);
+            logger.info("{} crypto successful: {}", type, request.getCryptoName());
+            return ResponseEntity.ok(new ApiResponse(successMessage));
         } catch (RuntimeException e) {
-            logger.warn("Sell crypto failed: {}, errorMessage: {}", request.getCryptoName(),e.getMessage());
+            logger.warn("{} crypto failed: {}, errorMessage: {}", type, request.getCryptoName(), e.getMessage());
             return ResponseEntity.badRequest().body(new ApiResponse(e.getMessage()));
         }
     }

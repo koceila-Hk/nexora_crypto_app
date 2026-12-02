@@ -16,4 +16,17 @@ export class TransactionService {
   getTransactionsByUserId(userId: number): Observable<AccountInfosTransaction[]> {
     return this.http.get<AccountInfosTransaction[]>(`${this.baseUrl}/${userId}`, { withCredentials: true });
   }
+
+  // Achat ou vente : le backend choisit l'opération selon transaction.type ('BUY' | 'SELL')
+  executeTransaction(transaction: TransactionRequest): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(this.baseUrl, transaction, { withCredentials: true });
+  }
+}
+
+export interface TransactionRequest {
+  cryptoName: string;
+  quantity: number;
+  type: 'BUY' | 'SELL';
+  unitPrice?: number;
+  totalAmount?: number;
 }

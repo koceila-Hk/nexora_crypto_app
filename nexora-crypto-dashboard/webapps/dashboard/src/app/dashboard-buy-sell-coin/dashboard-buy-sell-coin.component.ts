@@ -4,11 +4,10 @@ import { FooterComponent } from "../_commons/footer/footer.component";
 import { CommonModule } from '@angular/common';
 import { CryptoDetailsComponent } from '../_commons/crypto-details/crypto-details.component';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
+import { TransactionService, TransactionRequest } from '../_services/transaction.service';
 import { Router } from '@angular/router';
 // import { TokenStorageService } from '../_services/tokenStorageService';
 import { InfosCoin } from '../_models/account';
-import { environment } from '../../environments/envionment';
 import { AuthService } from '../_services/AuthService';
 
 @Component({
@@ -34,7 +33,7 @@ export class DashboardBuySellCoinComponent {
   errorMessage: string = '';
   infoMessage: string | undefined;
 
-  constructor(private http: HttpClient,
+  constructor(private transactionService: TransactionService,
     private router: Router,
     // private tokenStorage: TokenStorageService,
     private authService: AuthService) { }
@@ -72,31 +71,15 @@ export class DashboardBuySellCoinComponent {
       return;
     }
     if (this.selectedCoin && this.amountInput > 0) {
-      let transaction: any;
+      // BUY : l'utilisateur saisit un montant en euros, on envoie la quantité de crypto correspondante
+      // SELL : l'utilisateur saisit directement la quantité à vendre
+      const transaction: TransactionRequest = {
+        cryptoName: this.selectedCoin.cryptoName,
+        quantity: this.mode === 'buy' ? this.resultAmount : this.amountInput,
+        type: this.mode === 'buy' ? 'BUY' : 'SELL'
+      };
 
-      if (this.mode === 'buy') {
-        transaction = {
-          userId,
-          cryptoName: this.selectedCoin.cryptoName,
-          quantity: this.resultAmount,          // quantité achetée
-          unitPrice: this.selectedCoin.currentPrice,
-          totalAmount: this.amountInput,        // montant dépensé
-          type: 'BUY'
-        };
-      } else {
-        transaction = {
-          userId,
-          cryptoName: this.selectedCoin.cryptoName,
-          quantity: this.amountInput,           // quantité vendue
-          unitPrice: this.selectedCoin.currentPrice,
-          totalAmount: this.resultAmount,       // montant obtenu en points
-          type: 'SELL'
-        };
-      }
-
-      const apiUrl = environment.apiUrl + `/transaction/${this.mode}`;
-
-      this.http.post(apiUrl, transaction, { withCredentials: true }).subscribe({
+      this.transactionService.executeTransaction(transaction).subscribe({
         next: (res) => {
           this.infoMessage = 'Transaction effectuée avec succès';
           setTimeout(() => {
