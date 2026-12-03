@@ -11,6 +11,7 @@ import com.nexora.nexora_crypto_api.repository.UserRepository;
 import com.nexora.nexora_crypto_api.service.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -18,8 +19,6 @@ import java.util.List;
 
 @Service
 public class TransactionServiceImpl implements TransactionService {
-    @Autowired
-    private UserService userService;
     @Autowired
     private TransactionRepository transactionRepository;
     @Autowired
@@ -39,10 +38,12 @@ public class TransactionServiceImpl implements TransactionService {
      * @param request DTO contenant les informations de l'achat
      * @throws RuntimeException si le solde est insuffisant
      */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void buyCrypto(TransactionDto request) {
 
         applyServerPrice(request);
-        User user = userService.getUserById(request.getUserId());
+        User user = lockUser(request.getUserId());
         BigDecimal totalAmount = request.getQuantity().multiply(request.getUnitPrice());
 
         if (user.getBalance().compareTo(totalAmount) < 0) {
@@ -69,10 +70,12 @@ public class TransactionServiceImpl implements TransactionService {
      * @param request DTO contenant les informations de la vente
      * @throws RuntimeException si le portefeuille ne contient pas assez de cryptomonnaie
      */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void sellCrypto(TransactionDto request) {
 
         applyServerPrice(request);
-        User user = userService.getUserById(request.getUserId());
+        User user = lockUser(request.getUserId());
         CryptoWallet wallet = cryptoWalletService.getOrCreateWallet(request.getCryptoName(), user);
 
         if (wallet.getQuantity().compareTo(request.getQuantity()) < 0) {
@@ -126,6 +129,16 @@ public class TransactionServiceImpl implements TransactionService {
             throw new RuntimeException("Prix indisponible");
         }
         request.setUnitPrice(price);
+    }
+
+    /**
+     * Charge l'utilisateur en posant un verrou en écriture (SELECT ... FOR UPDATE).
+     * Les achats/ventes concurrents d'un même utilisateur s'exécutent ainsi l'un après l'autre,
+     * ce qui empêche de dépenser deux fois le même solde ou de vendre deux fois la même crypto.
+     */
+    private User lockUser(Long userId) {
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new RuntimeException("User not found"));
     }
 
     /**

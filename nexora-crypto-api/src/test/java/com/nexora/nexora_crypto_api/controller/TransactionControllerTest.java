@@ -43,10 +43,11 @@ class TransactionControllerTest {
     @Test
     void buyCrypto_shouldReturnSuccess() {
         // Arrange
+        transactionDto.setType("BUY");
         doNothing().when(transactionService).buyCrypto(transactionDto);
 
         // Act
-        ResponseEntity<ApiResponse> response = transactionController.buyCrypto(transactionDto, currentUser);
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
 
         // Assert
         assertThat(response.getStatusCodeValue()).isEqualTo(200);
@@ -57,10 +58,11 @@ class TransactionControllerTest {
     @Test
     void buyCrypto_shouldReturnBadRequest_whenException() {
         // Arrange
+        transactionDto.setType("BUY");
         doThrow(new RuntimeException("Not enough balance")).when(transactionService).buyCrypto(transactionDto);
 
         // Act
-        ResponseEntity<ApiResponse> response = transactionController.buyCrypto(transactionDto, currentUser);
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
 
         // Assert
         assertThat(response.getStatusCodeValue()).isEqualTo(400);
@@ -72,10 +74,11 @@ class TransactionControllerTest {
     @Test
     void sellCrypto_shouldReturnSuccess() {
         // Arrange
+        transactionDto.setType("SELL");
         doNothing().when(transactionService).sellCrypto(transactionDto);
 
         // Act
-        ResponseEntity<ApiResponse> response = transactionController.sellCrypto(transactionDto, currentUser);
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
 
         // Assert
         assertThat(response.getStatusCodeValue()).isEqualTo(200);
@@ -86,10 +89,11 @@ class TransactionControllerTest {
     @Test
     void sellCrypto_shouldReturnBadRequest_whenException() {
         // Arrange
+        transactionDto.setType("SELL");
         doThrow(new RuntimeException("Not enough crypto")).when(transactionService).sellCrypto(transactionDto);
 
         // Act
-        ResponseEntity<ApiResponse> response = transactionController.sellCrypto(transactionDto, currentUser);
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
 
         // Assert
         assertThat(response.getStatusCodeValue()).isEqualTo(400);
@@ -140,10 +144,11 @@ class TransactionControllerTest {
     @Test
     void buyCrypto_shouldUseAuthenticatedUserId_notClientUserId() {
         // Arrange : le client tente d'acheter pour l'utilisateur 99
+        transactionDto.setType("BUY");
         transactionDto.setUserId(99L);
 
         // Act
-        transactionController.buyCrypto(transactionDto, currentUser);
+        transactionController.executeTransaction(transactionDto, currentUser);
 
         // Assert
         assertThat(transactionDto.getUserId()).isEqualTo(1L);
@@ -152,9 +157,10 @@ class TransactionControllerTest {
 
     @Test
     void sellCrypto_shouldUseAuthenticatedUserId_notClientUserId() {
+        transactionDto.setType("SELL");
         transactionDto.setUserId(99L);
 
-        transactionController.sellCrypto(transactionDto, currentUser);
+        transactionController.executeTransaction(transactionDto, currentUser);
 
         assertThat(transactionDto.getUserId()).isEqualTo(1L);
         verify(transactionService).sellCrypto(transactionDto);
@@ -165,6 +171,36 @@ class TransactionControllerTest {
         ResponseEntity<List<TransactionDto>> response = transactionController.getAllTransacations(2L, currentUser);
 
         assertThat(response.getStatusCodeValue()).isEqualTo(403);
+        verifyNoInteractions(transactionService);
+    }
+
+    // ====== TYPE DE TRANSACTION ======
+    @Test
+    void executeTransaction_shouldAcceptLowercaseType() {
+        transactionDto.setType("sell");
+
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
+
+        assertThat(response.getStatusCodeValue()).isEqualTo(200);
+        verify(transactionService).sellCrypto(transactionDto);
+    }
+
+    @Test
+    void executeTransaction_shouldReturnBadRequest_whenTypeInvalid() {
+        transactionDto.setType("TRANSFER");
+
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
+
+        assertThat(response.getStatusCodeValue()).isEqualTo(400);
+        assertThat(response.getBody().getMessage()).isEqualTo("Type de transaction invalide");
+        verifyNoInteractions(transactionService);
+    }
+
+    @Test
+    void executeTransaction_shouldReturnBadRequest_whenTypeMissing() {
+        ResponseEntity<ApiResponse> response = transactionController.executeTransaction(transactionDto, currentUser);
+
+        assertThat(response.getStatusCodeValue()).isEqualTo(400);
         verifyNoInteractions(transactionService);
     }
 }

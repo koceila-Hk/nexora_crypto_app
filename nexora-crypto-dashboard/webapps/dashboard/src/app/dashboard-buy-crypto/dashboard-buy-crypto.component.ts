@@ -4,11 +4,10 @@ import { FooterComponent } from "../_commons/footer/footer.component";
 import { CommonModule } from '@angular/common';
 import { CryptoDetailsComponent } from '../_commons/crypto-details/crypto-details.component';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
+import { TransactionService, TransactionRequest } from '../_services/transaction.service';
 import { Router } from '@angular/router';
 import { TokenStorageService } from '../_services/tokenStorageService';
 import { InfosCoin } from '../_models/account';
-import { environment } from '../../environments/envionment';
 import { AuthService } from '../_services/AuthService';
 
 @Component({
@@ -33,7 +32,7 @@ export class DashboardBuyCryptoComponent {
   resultAmount: number = 0;
   errorMessage: string = '';
 
-  constructor(private http: HttpClient,
+  constructor(private transactionService: TransactionService,
     private router: Router,
     // private tokenStorage: TokenStorageService,
     private authService: AuthService) { }
@@ -68,18 +67,13 @@ export class DashboardBuyCryptoComponent {
     // console.log(userId);
     if (userId != null) {
       if (this.selectedCoin && this.amountInput > 0) {
-        const transaction = {
-          userId,
+        const transaction: TransactionRequest = {
           cryptoName: this.selectedCoin.cryptoName,
-          quantity: this.amountInput,
-          unitPrice: this.selectedCoin.currentPrice,
-          totalAmount: this.resultAmount,
-          type: this.mode.toUpperCase()
+          quantity: this.mode === 'buy' ? this.resultAmount : this.amountInput,
+          type: this.mode === 'buy' ? 'BUY' : 'SELL'
         };
 
-        const apiUrl = environment.apiUrl + `/transaction/${this.mode}`;
-
-        this.http.post(apiUrl, transaction, { withCredentials: true }).subscribe({
+        this.transactionService.executeTransaction(transaction).subscribe({
           next: (res) => {
             this.errorMessage = '';
             this.router.navigate(['/home-auth']);

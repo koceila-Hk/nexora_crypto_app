@@ -10,7 +10,6 @@ import com.nexora.nexora_crypto_api.repository.TransactionRepository;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
 import com.nexora.nexora_crypto_api.service.CoinGeckoService;
 import com.nexora.nexora_crypto_api.service.CryptoWalletService;
-import com.nexora.nexora_crypto_api.service.UserService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,9 +30,6 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class TransactionServiceImplTest {
-
-    @Mock
-    private UserService userService;
 
     @Mock
     private TransactionRepository transactionRepository;
@@ -88,7 +85,7 @@ class TransactionServiceImplTest {
         wallet.setQuantity(BigDecimal.ZERO);
 
         mockPrice("bitcoin", 1000);
-        when(userService.getUserById(userId)).thenReturn(user);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
         when(cryptoWalletService.getOrCreateWallet("bitcoin", user)).thenReturn(wallet);
 
         // Act
@@ -118,7 +115,7 @@ class TransactionServiceImplTest {
         dto.setTotalAmount(BigDecimal.valueOf(200));
 
         mockPrice("bitcoin", 200);
-        when(userService.getUserById(userId)).thenReturn(user);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
 
         assertThrows(RuntimeException.class, () -> transactionService.buyCrypto(dto));
         verify(transactionRepository, never()).save(any());
@@ -141,7 +138,7 @@ class TransactionServiceImplTest {
         dto.setUnitPrice(BigDecimal.valueOf(300));
 
         mockPrice("bitcoin", 300);
-        when(userService.getUserById(userId)).thenReturn(user);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
         when(cryptoWalletService.getOrCreateWallet("bitcoin", user)).thenReturn(wallet);
 
         transactionService.sellCrypto(dto);
@@ -168,7 +165,7 @@ class TransactionServiceImplTest {
         dto.setQuantity(BigDecimal.ONE);
 
         mockPrice("bitcoin", 300);
-        when(userService.getUserById(userId)).thenReturn(user);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
         when(cryptoWalletService.getOrCreateWallet("bitcoin", user)).thenReturn(wallet);
 
         assertThrows(RuntimeException.class, () -> transactionService.sellCrypto(dto));
@@ -203,7 +200,7 @@ class TransactionServiceImplTest {
         wallet.setQuantity(BigDecimal.ZERO);
 
         mockPrice("bitcoin", 1500);
-        when(userService.getUserById(userId)).thenReturn(user);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
         when(cryptoWalletService.getOrCreateWallet("Bitcoin", user)).thenReturn(wallet);
 
         transactionService.buyCrypto(dto);
@@ -229,7 +226,7 @@ class TransactionServiceImplTest {
         dto.setUnitPrice(BigDecimal.valueOf(1_000_000)); // prix falsifié par le client
 
         mockPrice("bitcoin", 300);
-        when(userService.getUserById(userId)).thenReturn(user);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
         when(cryptoWalletService.getOrCreateWallet("bitcoin", user)).thenReturn(wallet);
 
         transactionService.sellCrypto(dto);
@@ -245,7 +242,7 @@ class TransactionServiceImplTest {
         dto.setQuantity(BigDecimal.valueOf(-10));
 
         assertThrows(RuntimeException.class, () -> transactionService.buyCrypto(dto));
-        verifyNoInteractions(userService, userRepository, transactionRepository);
+        verifyNoInteractions(userRepository, transactionRepository);
     }
 
     @Test
@@ -256,7 +253,7 @@ class TransactionServiceImplTest {
         dto.setQuantity(BigDecimal.ZERO);
 
         assertThrows(RuntimeException.class, () -> transactionService.sellCrypto(dto));
-        verifyNoInteractions(userService, userRepository, transactionRepository);
+        verifyNoInteractions(userRepository, transactionRepository);
     }
 
     @Test
