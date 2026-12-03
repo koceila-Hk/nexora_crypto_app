@@ -21,6 +21,12 @@
 	<properties>
 		<java.version>17</java.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+		<!-- SonarQube Cloud (le rapport JaCoCo XML de target/site/jacoco est détecté automatiquement) -->
+		<sonar.host.url>https://sonarcloud.io</sonar.host.url>
+		<sonar.organization>koceila-hk</sonar.organization>
+		<sonar.projectKey>koceila-hk_nexora-backend</sonar.projectKey>
+		<sonar.projectName>Nexora Backend</sonar.projectName>
 	</properties>
 
 	<dependencies>
