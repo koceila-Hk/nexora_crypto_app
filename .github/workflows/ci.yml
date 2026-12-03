@@ -18,8 +18,13 @@ jobs:
     defaults:
       run:
         working-directory: nexora-crypto-api
+    env:
+      # Absent sur les PR venant de forks : l'analyse est alors ignorée
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # historique complet pour Sonar (blame, nouveau code)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,6 +32,11 @@ jobs:
           cache: maven
       - name: Build et tests
         run: ./mvnw -B clean verify
+      - name: Analyse SonarQube Cloud
+        if: env.SONAR_TOKEN != ''
+        run: >
+          ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
+          -Dsonar.qualitygate.wait=true
       - name: Rapports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -45,8 +55,12 @@ jobs:
     defaults:
       run:
         working-directory: nexora-crypto-dashboard/webapps/dashboard
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -55,6 +69,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       # - run: npm test -- --watch=false --browsers=ChromeHeadless
+      - name: Analyse SonarQube Cloud
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v8
+        with:
+          projectBaseDir: nexora-crypto-dashboard/webapps/dashboard
+          args: -Dsonar.qualitygate.wait=true
 
   docker:
     name: Docker ${{ matrix.name }}
