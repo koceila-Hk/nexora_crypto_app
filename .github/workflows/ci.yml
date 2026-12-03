@@ -33,7 +33,8 @@ jobs:
       - name: Build et tests
         run: ./mvnw -B clean verify
       - name: Analyse SonarQube Cloud
-        if: env.SONAR_TOKEN != ''
+        # Analyse des PR et de main uniquement (un push sur develop vient toujours d'une PR déjà analysée)
+        if: env.SONAR_TOKEN != '' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
         run: >
           ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
           -Dsonar.qualitygate.wait=true
@@ -70,7 +71,8 @@ jobs:
       - run: npm run build
       # - run: npm test -- --watch=false --browsers=ChromeHeadless
       - name: Analyse SonarQube Cloud
-        if: env.SONAR_TOKEN != ''
+        # Analyse des PR et de main uniquement (un push sur develop vient toujours d'une PR déjà analysée)
+        if: env.SONAR_TOKEN != '' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
         uses: SonarSource/sonarqube-scan-action@v8
         with:
           projectBaseDir: nexora-crypto-dashboard/webapps/dashboard
