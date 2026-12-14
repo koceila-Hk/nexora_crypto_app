@@ -140,7 +140,7 @@ class AuthenticationControllerTest {
         ResponseEntity<?> result = controller.forgotPassword(email);
 
         assertThat(result.getStatusCodeValue()).isEqualTo(200);
-        assertThat(result.getBody()).isEqualTo(Map.of("message", AuthenticationController.FORGOT_PASSWORD_MESSAGE));
+        assertThat(result.getBody()).isEqualTo(Map.of("message", AuthenticationController.RESET_REQUEST_MESSAGE));
     }
 
     @Test
@@ -196,7 +196,7 @@ class AuthenticationControllerTest {
 
         // Assert
         assertThat(result.getStatusCodeValue()).isEqualTo(200);
-        assertThat(result.getBody()).isEqualTo(Map.of("message", AuthenticationController.FORGOT_PASSWORD_MESSAGE));
+        assertThat(result.getBody()).isEqualTo(Map.of("message", AuthenticationController.RESET_REQUEST_MESSAGE));
         verify(authenticationService, times(1)).generateResetToken(email);
     }
 
