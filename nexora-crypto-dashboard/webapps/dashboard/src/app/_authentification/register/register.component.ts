@@ -58,7 +58,12 @@ export class RegisterComponent {
             this.router.navigate(['/verify']);
           }, 4000);
         },
-        error: () => {
+        error: (err) => {
+          // Seul le pseudo peut être signalé comme pris : l'email reste confidentiel
+          if (err.status === 409) {
+            this.infoMessage = "Ce pseudo est déjà pris, choisissez-en un autre.";
+            return;
+          }
           this.infoMessage = "Vous allez recevoir un code de vérification par email.";
           sessionStorage.setItem('email', this.registerForm.value.email);
           setTimeout(() => {
