@@ -56,7 +56,11 @@ export class LoginComponent {
     if (this.loginForm.valid) {
       this.authService.login(this.loginForm.value).subscribe({
         next: () => this.router.navigate(['home-auth']),
-        error: () => this.errorMessage = 'Erreur lors de l\'authentification'
+        error: (err) => this.errorMessage = err.status === 403
+          ? 'Compte non vérifié : saisissez le code reçu par email.'
+          : err.status === 401
+            ? 'Email ou mot de passe incorrect'
+            : 'Erreur lors de l\'authentification'
       });
     }
   }

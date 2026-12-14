@@ -8,7 +8,9 @@ import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
 import com.nexora.nexora_crypto_api.model.User;
 import com.nexora.nexora_crypto_api.security.JwtService;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
+import com.nexora.nexora_crypto_api.service.impl.AuthentificationServiceImpl;
 import com.nexora.nexora_crypto_api.utils.CookieUtil;
+import org.springframework.security.authentication.DisabledException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -34,12 +36,12 @@ public class AuthenticationController {
 
     private static final String MESSAGE = "message";
     private static final String ERROR = "error";
+    static final String RESET_REQUEST_MESSAGE = "Si un compte existe pour cette adresse, un email de réinitialisation a été envoyé";
 
     private static final Logger logger = LoggerFactory.getLogger(AuthenticationController.class);
 
     /**
      * Register a new user account
-     * @param registerUserDto
      * @return success message if registration is ok
      */
     @PostMapping("/signup")
@@ -47,18 +49,21 @@ public class AuthenticationController {
         try {
             authenticationService.signup(registerUserDto);
 
-            logger.info("Signup successful: {}", registerUserDto.getEmail());
+            logger.info("Signup processed");
 
+            // Même réponse que l'email soit nouveau ou déjà inscrit
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(MESSAGE, "Registration successfully"));
+        } catch (IllegalArgumentException e) {
+            logger.info("Signup refused: pseudonym already taken");
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(ERROR, e.getMessage()));
         } catch (Exception e) {
-            logger.error("Signup failed: {}, errorMessage: {}", registerUserDto.getEmail(), e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(ERROR, e.getMessage()));
+            logger.error("Signup failed", e);
+            return ResponseEntity.badRequest().body(Map.of(ERROR, "Inscription impossible pour le moment"));
         }
     }
 
     /**
      *  Auth a user and return jwt and refreshToken as cookies
-     * @param loginUserDto
      * @return success message with token in cookies
      */
     @PostMapping("/login")
@@ -71,14 +76,18 @@ public class AuthenticationController {
             ResponseCookie accessCookie = CookieUtil.createAccessTokenCookie(accessToken, jwtService.getExpirationTime());
             ResponseCookie refreshCookie = CookieUtil.createRefreshTokenCookie(refreshToken, jwtService.getRefreshExpirationTime());
 
-            logger.info("Login successful: {}", loginUserDto.getEmail());
+            logger.info("Login successful for user id {}", authenticatedUser.getId());
 
             return ResponseEntity.ok()
                     .header(HttpHeaders.SET_COOKIE, accessCookie.toString(), refreshCookie.toString())
                     .body(Map.of(MESSAGE, "Connexion réussie"));
+        } catch (DisabledException e) {
+            // Mot de passe correct mais compte non vérifié
+            logger.info("Login refused: account not verified");
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(ERROR, AuthentificationServiceImpl.ACCOUNT_NOT_VERIFIED));
         } catch (Exception e) {
-            logger.error("Login failed: {}, errorMessage: {}", loginUserDto.getEmail(), e.getMessage());
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(ERROR, e.getMessage()));
+            logger.warn("Login failed: invalid credentials");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(ERROR, AuthentificationServiceImpl.INVALID_CREDENTIALS));
         }
     }
 
@@ -87,10 +96,10 @@ public class AuthenticationController {
     public ResponseEntity<Map<String, String>> verifyUser(@RequestBody VerifyUserDto verifyUserDto) {
         try {
             authenticationService.verifyUser(verifyUserDto);
-            logger.info("Verify successful: {}", verifyUserDto.getEmail());
+            logger.info("Account verification successful");
             return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(MESSAGE,"Account verified successfully"));
         } catch (Exception e) {
-            logger.warn("Verify failed: {}, errorMessage: {}", verifyUserDto.getEmail(), e.getMessage());
+            logger.warn("Account verification failed");
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(ERROR, "Not authenticate"));
         }
     }
@@ -98,14 +107,14 @@ public class AuthenticationController {
     // Resend email verification code to the user
     @PostMapping("/resend")
     public ResponseEntity<Map<String, String>> resendVerificationCode(@RequestParam String email) {
+        // Toujours la même réponse : ne révèle pas si le compte existe ou est déjà vérifié
         try {
             authenticationService.resendVerificationCode(email);
-            logger.info("Resend successful: {}", email);
-            return ResponseEntity.ok( Map.of(MESSAGE, "Verification code sent"));
+            logger.info("Resend verification code processed");
         } catch (Exception e) {
-            logger.warn("Resend failed: {}, errorMessage: {}", email, e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(ERROR, e.getMessage()));
+            logger.warn("Resend verification code failed", e);
         }
+        return ResponseEntity.ok(Map.of(MESSAGE, "Verification code sent"));
     }
 
     // Refresh accessToken useing refreshToken cookie
@@ -116,14 +125,14 @@ public class AuthenticationController {
 
     @PostMapping("/forgot-password")
     public ResponseEntity<Map<String, String>> forgotPassword(@RequestParam String email) {
+        // Toujours la même réponse : ne révèle pas si l'email a un compte
         try {
             authenticationService.generateResetToken(email);
-            logger.info("Reset password email sent to: {}", email);
-            return ResponseEntity.ok(Map.of(MESSAGE, "Email de réinitialisation envoyé"));
+            logger.info("Reset password request processed");
         } catch (Exception e) {
-            logger.warn("forgot password failed: {}", e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(ERROR, e.getMessage()));
+            logger.warn("Reset password request failed", e);
         }
+        return ResponseEntity.ok(Map.of(MESSAGE, RESET_REQUEST_MESSAGE));
     }
 
     // reset password using reset token
@@ -133,7 +142,7 @@ public class AuthenticationController {
             String token = body.get("token");
             String newPassword = body.get("newPassword");
             authenticationService.resetPassword(token, newPassword);
-            logger.info("password reset successful for token: {}", token);
+            logger.info("Password reset successful");
             return ResponseEntity.ok(Map.of(MESSAGE, "Mot de passe réinitialisé avec succès"));
         } catch (Exception e) {
             logger.warn("password reset failed: {}", e.getMessage());
@@ -142,28 +151,3 @@ public class AuthenticationController {
     }
 
 }
-
-
-
-
-
-//    @PostMapping("/login")
-//    public ResponseEntity<LoginResponse> authenticate(@RequestBody LoginUserDto loginUserDto) throws Exception {
-//        try {
-//            User authenticatedUser = authenticationService.authenticate(loginUserDto);
-//            String jwtToken = jwtService.generateToken(authenticatedUser);
-//            String refreshToken = jwtService.generateRefreshToken(authenticatedUser);
-//
-//            authenticationService.revokeAllUserTokens(authenticatedUser);
-//            authenticationService.saveUserToken(authenticatedUser, jwtToken);
-//
-//            LoginResponse loginResponse = new LoginResponse(jwtToken, refreshToken, jwtService.getExpirationTime());
-//
-//            logger.info("Login successful: {}", loginUserDto.getEmail());
-//
-//            return ResponseEntity.ok(loginResponse);
-//        } catch (Exception e) {
-//            logger.error("Login failed: {}, errorMessage: {}", loginUserDto.getEmail(), e.getMessage());
-//            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body((LoginResponse) Map.of("message", e.getMessage()));
-//        }
-//    }

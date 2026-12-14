@@ -12,6 +12,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.*;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 
 
 import java.io.IOException;
@@ -82,6 +84,77 @@ class AuthenticationControllerTest {
     }
 
     @Test
+    void register_shouldReturnConflictIfPseudonymTaken() throws Exception {
+        RegisterUserDto dto = new RegisterUserDto();
+        dto.setEmail("test@example.com");
+        doThrow(new IllegalArgumentException("Pseudo indisponible")).when(authenticationService).signup(dto);
+
+        ResponseEntity<?> result = controller.register(dto);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(409);
+        assertThat(result.getBody()).isEqualTo(Map.of("error", "Pseudo indisponible"));
+    }
+
+    @Test
+    void register_shouldNotLeakInternalErrorMessage() throws Exception {
+        RegisterUserDto dto = new RegisterUserDto();
+        dto.setEmail("test@example.com");
+        doThrow(new RuntimeException("SQL detail interne")).when(authenticationService).signup(dto);
+
+        ResponseEntity<?> result = controller.register(dto);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(400);
+        assertThat(result.getBody().toString()).doesNotContain("SQL detail interne");
+    }
+
+    @Test
+    void authenticate_shouldReturnGenericMessageOnBadCredentials() throws Exception {
+        LoginUserDto loginDto = new LoginUserDto();
+        loginDto.setEmail("test@example.com");
+        when(authenticationService.authenticate(loginDto))
+                .thenThrow(new BadCredentialsException("Email ou mot de passe incorrect"));
+
+        ResponseEntity<?> result = controller.authenticate(loginDto);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(401);
+        assertThat(result.getBody()).isEqualTo(Map.of("error", "Email ou mot de passe incorrect"));
+    }
+
+    @Test
+    void authenticate_shouldReturnForbiddenIfAccountNotVerified() throws Exception {
+        LoginUserDto loginDto = new LoginUserDto();
+        loginDto.setEmail("test@example.com");
+        when(authenticationService.authenticate(loginDto)).thenThrow(new DisabledException("Compte non vérifié"));
+
+        ResponseEntity<?> result = controller.authenticate(loginDto);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(403);
+        assertThat(result.getBody()).isEqualTo(Map.of("error", "Compte non vérifié"));
+    }
+
+    @Test
+    void forgotPassword_shouldReturnSameMessageEvenOnFailure() throws Exception {
+        String email = "test@example.com";
+        doThrow(new RuntimeException("SMTP down")).when(authenticationService).generateResetToken(email);
+
+        ResponseEntity<?> result = controller.forgotPassword(email);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(200);
+        assertThat(result.getBody()).isEqualTo(Map.of("message", AuthenticationController.RESET_REQUEST_MESSAGE));
+    }
+
+    @Test
+    void resendVerificationCode_shouldReturnSameMessageEvenOnFailure() throws Exception {
+        String email = "test@example.com";
+        doThrow(new RuntimeException("SMTP down")).when(authenticationService).resendVerificationCode(email);
+
+        ResponseEntity<?> result = controller.resendVerificationCode(email);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(200);
+        assertThat(result.getBody()).isEqualTo(Map.of("message", "Verification code sent"));
+    }
+
+    @Test
     void verifyUser_shouldReturnCreatedMessage() throws Exception {
         // Arrange
         VerifyUserDto verifyDto = new VerifyUserDto();
@@ -123,7 +196,7 @@ class AuthenticationControllerTest {
 
         // Assert
         assertThat(result.getStatusCodeValue()).isEqualTo(200);
-        assertThat(result.getBody()).isEqualTo(Map.of("message", "Email de réinitialisation envoyé"));
+        assertThat(result.getBody()).isEqualTo(Map.of("message", AuthenticationController.RESET_REQUEST_MESSAGE));
         verify(authenticationService, times(1)).generateResetToken(email);
     }
 
