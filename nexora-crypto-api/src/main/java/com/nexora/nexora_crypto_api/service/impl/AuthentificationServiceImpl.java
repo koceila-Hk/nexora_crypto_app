@@ -8,16 +8,15 @@ import com.nexora.nexora_crypto_api.event.VerificationEmailEvent;
 import com.nexora.nexora_crypto_api.model.User;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
+import com.nexora.nexora_crypto_api.service.RefreshTokenService;
 import com.nexora.nexora_crypto_api.utils.CookieUtil;
 import com.nexora.nexora_crypto_api.security.JwtService;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -50,6 +49,8 @@ public class AuthentificationServiceImpl implements AuthenticationService {
     private ApplicationEventPublisher eventPublisher;
     @Autowired
     private JwtService jwtService;
+    @Autowired
+    private RefreshTokenService refreshTokenService;
 
     private volatile String dummyPasswordHash;
 
@@ -159,37 +160,23 @@ public class AuthentificationServiceImpl implements AuthenticationService {
     // ------------------- REFRESH TOKEN -------------------
     @Override
     public void refreshToken(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        String refreshToken = null;
-        if (request.getCookies() != null) {
-            for (Cookie c : request.getCookies()) {
-                if (c.getName().equals("refresh_token")) refreshToken = c.getValue();
-            }
-        }
+        RefreshTokenService.Rotation rotation = CookieUtil.read(request, CookieUtil.REFRESH_TOKEN)
+                .flatMap(refreshTokenService::rotate)
+                .orElse(null);
 
-        if (refreshToken == null) {
+        if (rotation == null) {
+            response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.deleteCookie(CookieUtil.ACCESS_TOKEN).toString());
+            response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.deleteCookie(CookieUtil.REFRESH_TOKEN).toString());
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
 
-        String email = jwtService.extractUsername(refreshToken);
-        if (email == null) {
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            return;
+        String accessToken = jwtService.generateToken(rotation.user());
+        response.addHeader(HttpHeaders.SET_COOKIE,
+                CookieUtil.createAccessTokenCookie(accessToken, jwtService.getExpirationTime()).toString());
+        if (rotation.newToken() != null) {
+            response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.createRefreshTokenCookie(rotation.newToken()).toString());
         }
-
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new IOException("Utilisateur non trouvé"));
-
-        if (!jwtService.isTokenValid(refreshToken, user)) {
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            return;
-        }
-
-        String accessToken = jwtService.generateToken(user);
-
-        ResponseCookie accessCookie = CookieUtil.createAccessTokenCookie(accessToken, jwtService.getExpirationTime());
-
-        response.addHeader(HttpHeaders.SET_COOKIE, accessCookie.toString());
     }
 
     // ------------------- FORGOT PASSWORD -------------------
@@ -212,6 +199,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- RESET PASSWORD -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resetPassword(String token, String newPassword) throws Exception {
         User user = userRepository.findByResetToken(token).orElseThrow(() -> new Exception("Token invalide"));
 
@@ -222,6 +210,8 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setResetToken(null);
         user.setTokenExpiryDate(null);
         userRepository.save(user);
+        // Déconnecte tous les appareils
+        refreshTokenService.revokeAllSessions(user.getId());
     }
 
 

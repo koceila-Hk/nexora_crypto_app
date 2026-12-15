@@ -5,6 +5,7 @@ import com.nexora.nexora_crypto_api.model.dto.LoginUserDto;
 import com.nexora.nexora_crypto_api.model.dto.RegisterUserDto;
 import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
+import com.nexora.nexora_crypto_api.service.RefreshTokenService;
 import com.nexora.nexora_crypto_api.event.PasswordResetEmailEvent;
 import com.nexora.nexora_crypto_api.event.VerificationEmailEvent;
 import org.junit.jupiter.api.*;
@@ -36,6 +37,9 @@ class AuthentificationServiceImplTest {
 
     @Mock // sert à créer un faux objet
     private ApplicationEventPublisher eventPublisher;
+
+    @Mock
+    private RefreshTokenService refreshTokenService;
 
     @InjectMocks // sert à créer une instance réelle de la classe à tester
     private AuthentificationServiceImpl authenticationService;
@@ -306,6 +310,7 @@ class AuthentificationServiceImplTest {
     void resetPassword_shouldUpdatePasswordIfTokenValidAndNotExpired() throws Exception {
         String token = "resettoken";
         User user = new User();
+        user.setId(1L);
         user.setResetToken(token);
         user.setTokenExpiryDate(Instant.now().plusSeconds(3600));
 
@@ -317,6 +322,7 @@ class AuthentificationServiceImplTest {
         assertNull(user.getResetToken());
         assertNull(user.getTokenExpiryDate());
         verify(userRepository).save(user);
+        verify(refreshTokenService).revokeAllSessions(1L);
     }
 
     @Test
