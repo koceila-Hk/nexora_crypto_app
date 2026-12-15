@@ -21,6 +21,10 @@ import java.util.function.Function;
 // Source : https://github.com/ali-bouali/spring-boot-3-jwt-security/blob/main/src/main/java/com/alibou/security/config/JwtService.java
 @Service
 public class JwtService {
+    private static final String TYPE_CLAIM = "type";
+    private static final String ACCESS = "access";
+    private static final String REFRESH = "refresh";
+
     @Value("${security.jwt.secret-key}")
     private String secretKey;
 
@@ -51,21 +55,23 @@ public class JwtService {
     }
 
     public String generateToken(Map<String, Object> extraClaims, UserDetails userDetails) {
-        return buildToken(extraClaims, userDetails, jwtExpiration);
+        return buildToken(extraClaims, userDetails, jwtExpiration, ACCESS);
     }
 
     public String generateRefreshToken(
             UserDetails userDetails
     ) {
-        return buildToken(new HashMap<>(), userDetails, refreshExpiration);
+        return buildToken(new HashMap<>(), userDetails, refreshExpiration, REFRESH);
     }
 
     private String buildToken(
             Map<String, Object> extraClaims,
             UserDetails userDetails,
-            long expiration
+            long expiration,
+            String type
     ) {
         Map<String, Object> claims = new HashMap<>(extraClaims);
+        claims.put(TYPE_CLAIM, type);
 
         if (userDetails instanceof User user) {
             claims.put("userId", user.getId());
@@ -81,9 +87,11 @@ public class JwtService {
                 .compact();
     }
 
-    public boolean isTokenValid(String token, UserDetails userDetails) {
+    // Un refresh token ne doit jamais donner accès à l'API
+    public boolean isAccessTokenValid(String token, UserDetails userDetails) {
         final String username = extractUsername(token);
-        return (username.equals(userDetails.getUsername())) && !isTokenExpired(token);
+        final String type = extractClaim(token, claims -> claims.get(TYPE_CLAIM, String.class));
+        return ACCESS.equals(type) && (username.equals(userDetails.getUsername())) && !isTokenExpired(token);
     }
 
     private boolean isTokenExpired(String token) {

@@ -1,10 +1,12 @@
 package com.nexora.nexora_crypto_api.config;
 
 import com.nexora.nexora_crypto_api.security.JwtAuthenticationFilter;
-import jakarta.servlet.http.Cookie;
+import com.nexora.nexora_crypto_api.service.RefreshTokenService;
+import com.nexora.nexora_crypto_api.utils.CookieUtil;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -26,12 +28,15 @@ import java.util.List;
 public class SecurityConfiguration {
     private final AuthenticationProvider authenticationProvider;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final RefreshTokenService refreshTokenService;
 
     public SecurityConfiguration(
-            AuthenticationProvider authenticationProvider, JwtAuthenticationFilter jwtAuthenticationFilter //ignore Bean warning we will get to that
+            AuthenticationProvider authenticationProvider, JwtAuthenticationFilter jwtAuthenticationFilter,
+            RefreshTokenService refreshTokenService
     ) {
         this.authenticationProvider = authenticationProvider;
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.refreshTokenService = refreshTokenService;
     }
 
     @Bean
@@ -54,10 +59,13 @@ public class SecurityConfiguration {
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .logout(logout ->
                         logout.logoutUrl("/api/auth/logout")
+                                .addLogoutHandler((request, response, authentication) ->
+                                        CookieUtil.read(request, CookieUtil.REFRESH_TOKEN)
+                                                .ifPresent(refreshTokenService::revokeSession))
                                 .logoutSuccessHandler((request, response, authentication) -> {
                                     SecurityContextHolder.clearContext();
-                                    deleteCookie(response, "access_token");
-                                    deleteCookie(response, "refresh_token");
+                                    response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.deleteCookie(CookieUtil.ACCESS_TOKEN).toString());
+                                    response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.deleteCookie(CookieUtil.REFRESH_TOKEN).toString());
                                     response.setStatus(HttpServletResponse.SC_OK);
                                 }));
         return http.build();
@@ -79,15 +87,5 @@ public class SecurityConfiguration {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
-    }
-
-
-    private void deleteCookie(HttpServletResponse response, String cookieName) {
-        Cookie cookie = new Cookie(cookieName, null);
-        cookie.setPath("/");
-        cookie.setHttpOnly(true);
-        cookie.setSecure(true);
-        cookie.setMaxAge(0);
-        response.addCookie(cookie);
     }
 }

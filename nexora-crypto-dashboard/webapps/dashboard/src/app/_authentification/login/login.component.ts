@@ -76,7 +76,7 @@ export class LoginComponent {
     if (this.forgotForm.valid) {
       this.authService.forgotPassword(this.forgotForm.value.email).subscribe({
         next: res => this.message = res.message,
-        error: err => this.message = err.error
+        error: err => this.message = err.error?.error ?? 'Une erreur est survenue, réessayez.'
       });
     }
   }
@@ -88,7 +88,7 @@ export class LoginComponent {
     if (this.resetForm.valid && token) {
       this.authService.resetPassword(token, this.resetForm.value.newPassword).subscribe({
         next: res => this.message = res.message,
-        error: err => this.message = err.error
+        error: err => this.message = err.error?.error ?? 'Une erreur est survenue, réessayez.'
       });
     }
   }

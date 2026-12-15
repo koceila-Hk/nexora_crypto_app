@@ -3,24 +3,26 @@ package com.nexora.nexora_crypto_api.service.impl;
 import com.nexora.nexora_crypto_api.model.dto.LoginUserDto;
 import com.nexora.nexora_crypto_api.model.dto.RegisterUserDto;
 import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
+import com.nexora.nexora_crypto_api.event.PasswordResetEmailEvent;
+import com.nexora.nexora_crypto_api.event.VerificationEmailEvent;
 import com.nexora.nexora_crypto_api.model.User;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
+import com.nexora.nexora_crypto_api.service.RefreshTokenService;
 import com.nexora.nexora_crypto_api.utils.CookieUtil;
-import com.nexora.nexora_crypto_api.utils.EmailService;
 import com.nexora.nexora_crypto_api.security.JwtService;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -44,9 +46,11 @@ public class AuthentificationServiceImpl implements AuthenticationService {
     @Autowired
     private PasswordEncoder passwordEncoder;
     @Autowired
-    private EmailService emailService;
+    private ApplicationEventPublisher eventPublisher;
     @Autowired
     private JwtService jwtService;
+    @Autowired
+    private RefreshTokenService refreshTokenService;
 
     private volatile String dummyPasswordHash;
 
@@ -59,7 +63,11 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- SIGNUP -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void signup(RegisterUserDto input) throws Exception {
+        // Hachage calculé
+        String encodedPassword = passwordEncoder.encode(input.getPassword());
+
         // Email déjà inscrit
         if (userRepository.existsByEmail(input.getEmail())) {
             logger.info("Signup ignored: email already registered");
@@ -73,7 +81,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         User user = new User();
         user.setEmail(input.getEmail());
         user.setPseudonym(input.getPseudonym());
-        user.setPassword(passwordEncoder.encode(input.getPassword()));
+        user.setPassword(encodedPassword);
         user.setEnabled(false);
         user.setBalance(BigDecimal.valueOf(1000));
         user.setDateCreation(LocalDateTime.now());
@@ -84,7 +92,8 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(15));
 
         userRepository.save(user);
-        emailService.sendVerificationEmail(user);
+        // Envoyé après le commit, en arrière-plan (AuthEmailListener)
+        eventPublisher.publishEvent(new VerificationEmailEvent(user));
     }
 
     // ------------------- LOGIN -------------------
@@ -130,6 +139,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- RESEND VERIFICATION CODE -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resendVerificationCode(String email) throws Exception {
         User user = userRepository.findByEmail(email).orElse(null);
 
@@ -144,47 +154,34 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusHours(1));
         userRepository.save(user);
 
-        emailService.sendVerificationEmail(user);
+        eventPublisher.publishEvent(new VerificationEmailEvent(user));
     }
 
     // ------------------- REFRESH TOKEN -------------------
     @Override
     public void refreshToken(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        String refreshToken = null;
-        if (request.getCookies() != null) {
-            for (Cookie c : request.getCookies()) {
-                if (c.getName().equals("refresh_token")) refreshToken = c.getValue();
-            }
-        }
+        RefreshTokenService.Rotation rotation = CookieUtil.read(request, CookieUtil.REFRESH_TOKEN)
+                .flatMap(refreshTokenService::rotate)
+                .orElse(null);
 
-        if (refreshToken == null) {
+        if (rotation == null) {
+            response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.deleteCookie(CookieUtil.ACCESS_TOKEN).toString());
+            response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.deleteCookie(CookieUtil.REFRESH_TOKEN).toString());
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
 
-        String email = jwtService.extractUsername(refreshToken);
-        if (email == null) {
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            return;
+        String accessToken = jwtService.generateToken(rotation.user());
+        response.addHeader(HttpHeaders.SET_COOKIE,
+                CookieUtil.createAccessTokenCookie(accessToken, jwtService.getExpirationTime()).toString());
+        if (rotation.newToken() != null) {
+            response.addHeader(HttpHeaders.SET_COOKIE, CookieUtil.createRefreshTokenCookie(rotation.newToken()).toString());
         }
-
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new IOException("Utilisateur non trouvé"));
-
-        if (!jwtService.isTokenValid(refreshToken, user)) {
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            return;
-        }
-
-        String accessToken = jwtService.generateToken(user);
-
-        ResponseCookie accessCookie = CookieUtil.createAccessTokenCookie(accessToken, jwtService.getExpirationTime());
-
-        response.addHeader(HttpHeaders.SET_COOKIE, accessCookie.toString());
     }
 
     // ------------------- FORGOT PASSWORD -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void generateResetToken(String email) throws Exception {
         User user = userRepository.findByEmail(email).orElse(null);
         if (user == null) {
@@ -197,11 +194,12 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setTokenExpiryDate(Instant.now().plus(1, ChronoUnit.HOURS));
         userRepository.save(user);
 
-        emailService.sendResetPasswordEmail(user.getEmail(), token);
+        eventPublisher.publishEvent(new PasswordResetEmailEvent(user.getEmail(), token));
     }
 
     // ------------------- RESET PASSWORD -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resetPassword(String token, String newPassword) throws Exception {
         User user = userRepository.findByResetToken(token).orElseThrow(() -> new Exception("Token invalide"));
 
@@ -212,6 +210,8 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setResetToken(null);
         user.setTokenExpiryDate(null);
         userRepository.save(user);
+        // Déconnecte tous les appareils
+        refreshTokenService.revokeAllSessions(user.getId());
     }
 
 

@@ -6,6 +6,7 @@ import com.nexora.nexora_crypto_api.model.dto.RegisterUserDto;
 import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
 import com.nexora.nexora_crypto_api.security.JwtService;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
+import com.nexora.nexora_crypto_api.service.RefreshTokenService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +33,9 @@ class AuthenticationControllerTest {
 
     @Mock
     private JwtService jwtService;
+
+    @Mock
+    private RefreshTokenService refreshTokenService;
 
     @Mock
     private HttpServletRequest request;
@@ -72,7 +76,7 @@ class AuthenticationControllerTest {
 
         when(authenticationService.authenticate(loginDto)).thenReturn(user);
         when(jwtService.generateToken(user)).thenReturn("access-token");
-        when(jwtService.generateRefreshToken(user)).thenReturn("refresh-token");
+        when(refreshTokenService.createSession(user)).thenReturn("refresh-token");
 
         // Act
         ResponseEntity<?> result = controller.authenticate(loginDto);
@@ -118,6 +122,17 @@ class AuthenticationControllerTest {
 
         assertThat(result.getStatusCodeValue()).isEqualTo(401);
         assertThat(result.getBody()).isEqualTo(Map.of("error", "Email ou mot de passe incorrect"));
+    }
+
+    @Test
+    void authenticate_shouldNotReportServerFailureAsWrongPassword() throws Exception {
+        LoginUserDto loginDto = new LoginUserDto();
+        when(authenticationService.authenticate(loginDto)).thenThrow(new IllegalStateException("detail interne"));
+
+        ResponseEntity<?> result = controller.authenticate(loginDto);
+
+        assertThat(result.getStatusCodeValue()).isEqualTo(500);
+        assertThat(result.getBody().toString()).doesNotContain("detail interne");
     }
 
     @Test

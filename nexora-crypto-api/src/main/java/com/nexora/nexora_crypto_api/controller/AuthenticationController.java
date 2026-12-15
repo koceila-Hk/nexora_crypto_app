@@ -8,8 +8,10 @@ import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
 import com.nexora.nexora_crypto_api.model.User;
 import com.nexora.nexora_crypto_api.security.JwtService;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
+import com.nexora.nexora_crypto_api.service.RefreshTokenService;
 import com.nexora.nexora_crypto_api.service.impl.AuthentificationServiceImpl;
 import com.nexora.nexora_crypto_api.utils.CookieUtil;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -33,6 +35,8 @@ public class AuthenticationController {
     private JwtService jwtService;
     @Autowired
     private AuthenticationService authenticationService;
+    @Autowired
+    private RefreshTokenService refreshTokenService;
 
     private static final String MESSAGE = "message";
     private static final String ERROR = "error";
@@ -71,10 +75,10 @@ public class AuthenticationController {
         try {
             User authenticatedUser = authenticationService.authenticate(loginUserDto);
             String accessToken = jwtService.generateToken(authenticatedUser);
-            String refreshToken = jwtService.generateRefreshToken(authenticatedUser);
+            String refreshToken = refreshTokenService.createSession(authenticatedUser);
 
             ResponseCookie accessCookie = CookieUtil.createAccessTokenCookie(accessToken, jwtService.getExpirationTime());
-            ResponseCookie refreshCookie = CookieUtil.createRefreshTokenCookie(refreshToken, jwtService.getRefreshExpirationTime());
+            ResponseCookie refreshCookie = CookieUtil.createRefreshTokenCookie(refreshToken);
 
             logger.info("Login successful for user id {}", authenticatedUser.getId());
 
@@ -85,9 +89,13 @@ public class AuthenticationController {
             // Mot de passe correct mais compte non vérifié
             logger.info("Login refused: account not verified");
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(ERROR, AuthentificationServiceImpl.ACCOUNT_NOT_VERIFIED));
-        } catch (Exception e) {
+        } catch (BadCredentialsException e) {
             logger.warn("Login failed: invalid credentials");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(ERROR, AuthentificationServiceImpl.INVALID_CREDENTIALS));
+        } catch (Exception e) {
+            // Panne du serveur
+            logger.error("Login failed: internal error", e);
+            return ResponseEntity.internalServerError().body(Map.of(ERROR, "Connexion impossible pour le moment"));
         }
     }
 
