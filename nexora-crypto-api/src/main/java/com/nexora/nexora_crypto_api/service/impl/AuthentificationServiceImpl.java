@@ -3,11 +3,12 @@ package com.nexora.nexora_crypto_api.service.impl;
 import com.nexora.nexora_crypto_api.model.dto.LoginUserDto;
 import com.nexora.nexora_crypto_api.model.dto.RegisterUserDto;
 import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
+import com.nexora.nexora_crypto_api.event.PasswordResetEmailEvent;
+import com.nexora.nexora_crypto_api.event.VerificationEmailEvent;
 import com.nexora.nexora_crypto_api.model.User;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
 import com.nexora.nexora_crypto_api.utils.CookieUtil;
-import com.nexora.nexora_crypto_api.utils.EmailService;
 import com.nexora.nexora_crypto_api.security.JwtService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,7 +21,9 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -44,7 +47,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
     @Autowired
     private PasswordEncoder passwordEncoder;
     @Autowired
-    private EmailService emailService;
+    private ApplicationEventPublisher eventPublisher;
     @Autowired
     private JwtService jwtService;
 
@@ -59,7 +62,11 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- SIGNUP -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void signup(RegisterUserDto input) throws Exception {
+        // Hachage calculé
+        String encodedPassword = passwordEncoder.encode(input.getPassword());
+
         // Email déjà inscrit
         if (userRepository.existsByEmail(input.getEmail())) {
             logger.info("Signup ignored: email already registered");
@@ -73,7 +80,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         User user = new User();
         user.setEmail(input.getEmail());
         user.setPseudonym(input.getPseudonym());
-        user.setPassword(passwordEncoder.encode(input.getPassword()));
+        user.setPassword(encodedPassword);
         user.setEnabled(false);
         user.setBalance(BigDecimal.valueOf(1000));
         user.setDateCreation(LocalDateTime.now());
@@ -84,7 +91,8 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(15));
 
         userRepository.save(user);
-        emailService.sendVerificationEmail(user);
+        // Envoyé après le commit, en arrière-plan (AuthEmailListener)
+        eventPublisher.publishEvent(new VerificationEmailEvent(user));
     }
 
     // ------------------- LOGIN -------------------
@@ -130,6 +138,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- RESEND VERIFICATION CODE -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resendVerificationCode(String email) throws Exception {
         User user = userRepository.findByEmail(email).orElse(null);
 
@@ -144,7 +153,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusHours(1));
         userRepository.save(user);
 
-        emailService.sendVerificationEmail(user);
+        eventPublisher.publishEvent(new VerificationEmailEvent(user));
     }
 
     // ------------------- REFRESH TOKEN -------------------
@@ -185,6 +194,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- FORGOT PASSWORD -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void generateResetToken(String email) throws Exception {
         User user = userRepository.findByEmail(email).orElse(null);
         if (user == null) {
@@ -197,7 +207,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setTokenExpiryDate(Instant.now().plus(1, ChronoUnit.HOURS));
         userRepository.save(user);
 
-        emailService.sendResetPasswordEmail(user.getEmail(), token);
+        eventPublisher.publishEvent(new PasswordResetEmailEvent(user.getEmail(), token));
     }
 
     // ------------------- RESET PASSWORD -------------------

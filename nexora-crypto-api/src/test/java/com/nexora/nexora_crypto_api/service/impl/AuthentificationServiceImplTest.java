@@ -5,13 +5,15 @@ import com.nexora.nexora_crypto_api.model.dto.LoginUserDto;
 import com.nexora.nexora_crypto_api.model.dto.RegisterUserDto;
 import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
-import com.nexora.nexora_crypto_api.utils.EmailService;
+import com.nexora.nexora_crypto_api.event.PasswordResetEmailEvent;
+import com.nexora.nexora_crypto_api.event.VerificationEmailEvent;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,7 +35,7 @@ class AuthentificationServiceImplTest {
     private PasswordEncoder passwordEncoder;
 
     @Mock // sert à créer un faux objet
-    private EmailService emailService;
+    private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks // sert à créer une instance réelle de la classe à tester
     private AuthentificationServiceImpl authenticationService;
@@ -64,7 +66,7 @@ class AuthentificationServiceImplTest {
         authenticationService.signup(dto);
 
         verify(userRepository).save(any(User.class));
-        verify(emailService).sendVerificationEmail(any(User.class));
+        verify(eventPublisher).publishEvent(any(VerificationEmailEvent.class));
     }
 
     @Test
@@ -76,8 +78,10 @@ class AuthentificationServiceImplTest {
         when(userRepository.existsByEmail(dto.getEmail())).thenReturn(true);
 
         assertDoesNotThrow(() -> authenticationService.signup(dto));
+        // Hachage quand même calculé : même temps de réponse qu'une vraie inscription
+        verify(passwordEncoder).encode(dto.getPassword());
         verify(userRepository, never()).save(any(User.class));
-        verify(emailService, never()).sendVerificationEmail(any(User.class));
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
     }
 
     @Test
@@ -245,7 +249,7 @@ class AuthentificationServiceImplTest {
         assertNotNull(user.getVerificationCode());
         assertNotNull(user.getVerificationCodeExpiresAt());
         verify(userRepository).save(user);
-        verify(emailService).sendVerificationEmail(user);
+        verify(eventPublisher).publishEvent(new VerificationEmailEvent(user));
     }
 
     @Test
@@ -258,7 +262,7 @@ class AuthentificationServiceImplTest {
         when(userRepository.findByEmail(email)).thenReturn(Optional.of(user));
 
         assertDoesNotThrow(() -> authenticationService.resendVerificationCode(email));
-        verify(emailService, never()).sendVerificationEmail(any(User.class));
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
         verify(userRepository, never()).save(any(User.class));
     }
 
@@ -268,7 +272,7 @@ class AuthentificationServiceImplTest {
         when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
 
         assertDoesNotThrow(() -> authenticationService.resendVerificationCode(email));
-        verify(emailService, never()).sendVerificationEmail(any(User.class));
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
     }
 
     @Test
@@ -277,7 +281,7 @@ class AuthentificationServiceImplTest {
         when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
 
         assertDoesNotThrow(() -> authenticationService.generateResetToken(email));
-        verify(emailService, never()).sendResetPasswordEmail(anyString(), anyString());
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
         verify(userRepository, never()).save(any(User.class));
     }
 
@@ -292,7 +296,10 @@ class AuthentificationServiceImplTest {
 
         assertNotNull(user.getResetToken());
         verify(userRepository).save(user);
-        verify(emailService).sendResetPasswordEmail(eq(email), anyString());
+        verify(eventPublisher).publishEvent(argThat((Object e) ->
+                e instanceof PasswordResetEmailEvent reset
+                        && reset.email().equals(email)
+                        && reset.token().equals(user.getResetToken())));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.nexora.nexora_crypto_api.utils;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.Mockito.*;
 
 import com.nexora.nexora_crypto_api.model.User;
@@ -9,6 +10,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -59,6 +62,23 @@ class EmailServiceTest {
 
         emailService.sendResetPasswordEmail(email, token);
         verify(mailSender).send(mimeMessage);
+    }
+
+    @Test
+    void sendVerificationEmail_shouldNotPropagateSmtpFailure() {
+        User user = new User();
+        user.setEmail("user@example.com");
+        user.setVerificationCode("123456");
+        doThrow(new MailSendException("SMTP down")).when(mailSender).send(any(MimeMessage.class));
+
+        assertDoesNotThrow(() -> emailService.sendVerificationEmail(user));
+    }
+
+    @Test
+    void sendResetPasswordEmail_shouldNotPropagateSmtpFailure() {
+        doThrow(new MailAuthenticationException("bad credentials")).when(mailSender).send(any(MimeMessage.class));
+
+        assertDoesNotThrow(() -> emailService.sendResetPasswordEmail("user@example.com", "token123"));
     }
 
     @Test
