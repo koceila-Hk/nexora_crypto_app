@@ -24,6 +24,11 @@
               Vérifier
             </button>
           </div>
+          <div class="text-center mt-3">
+            <button class="btn btn-link" type="button" (click)="onResend()" [disabled]="resendDisabled">
+              Je n'ai pas reçu le code : renvoyer
+            </button>
+          </div>
         </div>
       </div>
     </div>

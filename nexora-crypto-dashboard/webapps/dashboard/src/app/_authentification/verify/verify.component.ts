@@ -18,6 +18,7 @@ export class VerifyComponent implements OnInit {
   submitted = false;
   successMessage = '';
   errorMessage = '';
+  resendDisabled = false;
 
   constructor(
     private fb: FormBuilder,
@@ -56,9 +57,29 @@ export class VerifyComponent implements OnInit {
           this.router.navigate(['/login']);
         }, 3000);
       },
-      error: (err) => {
-        this.errorMessage = err.error.message;
+      error: () => {
+        this.successMessage = '';
+        this.errorMessage = 'Code invalide ou expiré.';
       }
     });
+  }
+
+  // Renvoie un nouveau code, avec 60 s d'attente entre deux demandes
+  onResend() {
+    if (!this.email || this.resendDisabled) return;
+    this.resendDisabled = true;
+
+    this.http.post(environment.apiUrl + '/auth/resend?email=' + encodeURIComponent(this.email), {}).subscribe({
+      next: () => {
+        this.errorMessage = '';
+        this.successMessage = 'Si votre compte est en attente de vérification, un nouveau code vient d\'être envoyé.';
+      },
+      error: () => {
+        this.successMessage = '';
+        this.errorMessage = 'Impossible de renvoyer le code pour le moment.';
+      }
+    });
+
+    setTimeout(() => this.resendDisabled = false, 60000);
   }
 }

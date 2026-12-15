@@ -3,6 +3,7 @@ package com.nexora.nexora_crypto_api.utils;
 import com.nexora.nexora_crypto_api.model.User;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.springframework.mail.MailException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,8 +55,8 @@ public class EmailService {
 
         try {
             sendEmail(user.getEmail(), subject, htmlMessage);
-        } catch (MessagingException e) {
-            logger.error("Error lors de l'envoie du mail de vérification à {}", user.getEmail());
+        } catch (MessagingException | MailException e) {
+            logger.error("Echec de l'envoi du mail de vérification", e);
         }
     }
 
@@ -71,13 +72,13 @@ public class EmailService {
 
         try {
             sendEmail(to, subject, htmlMessage);
-        } catch (MessagingException e) {
-            logger.error("Error lors de l'envoie du mail de rénitialisation à {}",to, e);
+        } catch (MessagingException | MailException e) {
+            logger.error("Echec de l'envoi du mail de réinitialisation", e);
         }
     }
 
     public void resendResetPasswordEmail(String to, String token) {
-        logger.info("Renvoie du mail de reset password à {}",to);
+        logger.info("Renvoi du mail de réinitialisation");
         sendResetPasswordEmail(to, token);
     }
 

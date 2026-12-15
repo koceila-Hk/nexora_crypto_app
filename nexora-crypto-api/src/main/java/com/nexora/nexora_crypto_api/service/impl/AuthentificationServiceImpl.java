@@ -3,22 +3,27 @@ package com.nexora.nexora_crypto_api.service.impl;
 import com.nexora.nexora_crypto_api.model.dto.LoginUserDto;
 import com.nexora.nexora_crypto_api.model.dto.RegisterUserDto;
 import com.nexora.nexora_crypto_api.model.dto.VerifyUserDto;
+import com.nexora.nexora_crypto_api.event.PasswordResetEmailEvent;
+import com.nexora.nexora_crypto_api.event.VerificationEmailEvent;
 import com.nexora.nexora_crypto_api.model.User;
 import com.nexora.nexora_crypto_api.repository.UserRepository;
 import com.nexora.nexora_crypto_api.service.AuthenticationService;
 import com.nexora.nexora_crypto_api.utils.CookieUtil;
-import com.nexora.nexora_crypto_api.utils.EmailService;
 import com.nexora.nexora_crypto_api.security.JwtService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -31,28 +36,51 @@ import java.util.UUID;
 @Service
 public class AuthentificationServiceImpl implements AuthenticationService {
 
+    public static final String INVALID_CREDENTIALS = "Email ou mot de passe incorrect";
+    public static final String ACCOUNT_NOT_VERIFIED = "Compte non vérifié";
+    public static final String PSEUDONYM_TAKEN = "Pseudo indisponible";
+
+    private static final Logger logger = LoggerFactory.getLogger(AuthentificationServiceImpl.class);
+
     @Autowired
     private UserRepository userRepository;
     @Autowired
     private PasswordEncoder passwordEncoder;
     @Autowired
-    private AuthenticationManager authenticationManager;
-    @Autowired
-    private EmailService emailService;
+    private ApplicationEventPublisher eventPublisher;
     @Autowired
     private JwtService jwtService;
 
+    private volatile String dummyPasswordHash;
+
+    private String dummyPasswordHash() {
+        if (dummyPasswordHash == null) {
+            dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
+        }
+        return dummyPasswordHash;
+    }
+
     // ------------------- SIGNUP -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void signup(RegisterUserDto input) throws Exception {
-        if (userRepository.existsByEmail(input.getEmail()) || userRepository.existsByPseudonym(input.getPseudonym())) {
-            throw new Exception("Utilisateur déjà existant");
+        // Hachage calculé
+        String encodedPassword = passwordEncoder.encode(input.getPassword());
+
+        // Email déjà inscrit
+        if (userRepository.existsByEmail(input.getEmail())) {
+            logger.info("Signup ignored: email already registered");
+            return;
+        }
+        // Le pseudo est public dans l'app
+        if (userRepository.existsByPseudonym(input.getPseudonym())) {
+            throw new IllegalArgumentException(PSEUDONYM_TAKEN);
         }
 
         User user = new User();
         user.setEmail(input.getEmail());
         user.setPseudonym(input.getPseudonym());
-        user.setPassword(passwordEncoder.encode(input.getPassword()));
+        user.setPassword(encodedPassword);
         user.setEnabled(false);
         user.setBalance(BigDecimal.valueOf(1000));
         user.setDateCreation(LocalDateTime.now());
@@ -63,22 +91,28 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(15));
 
         userRepository.save(user);
-        emailService.sendVerificationEmail(user);
+        // Envoyé après le commit, en arrière-plan (AuthEmailListener)
+        eventPublisher.publishEvent(new VerificationEmailEvent(user));
     }
 
     // ------------------- LOGIN -------------------
     @Override
     public User authenticate(LoginUserDto input) throws Exception {
-        User user = userRepository.findByEmail(input.getEmail())
-                .orElseThrow(() -> new Exception("Utilisateur non trouvé"));
+        User user = userRepository.findByEmail(input.getEmail()).orElse(null);
 
-        if (!user.isEnabled()) {
-            throw new Exception("Compte non vérifié");
+        if (user == null) {
+            passwordEncoder.matches(input.getPassword(), dummyPasswordHash());
+            throw new BadCredentialsException(INVALID_CREDENTIALS);
         }
 
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(input.getEmail(), input.getPassword())
-        );
+        if (!passwordEncoder.matches(input.getPassword(), user.getPassword())) {
+            throw new BadCredentialsException(INVALID_CREDENTIALS);
+        }
+
+        // Révélé uniquement à qui connaît déjà le bon mot de passe
+        if (!user.isEnabled()) {
+            throw new DisabledException(ACCOUNT_NOT_VERIFIED);
+        }
         return user;
     }
 
@@ -104,11 +138,14 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- RESEND VERIFICATION CODE -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void resendVerificationCode(String email) throws Exception {
-        User user = userRepository.findByEmail(email).orElseThrow(() -> new Exception("Utilisateur non trouvé"));
+        User user = userRepository.findByEmail(email).orElse(null);
 
-        if (user.isEnabled()) {
-            throw new Exception("Compte déjà vérifié");
+        // Compte inconnu ou déjà vérifié : rien à envoyer, et on ne le signale pas
+        if (user == null || user.isEnabled()) {
+            logger.info("Resend ignored: no pending account for this email");
+            return;
         }
 
         String code = String.valueOf(new SecureRandom().nextInt(900000) + 100000);
@@ -116,7 +153,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusHours(1));
         userRepository.save(user);
 
-        emailService.sendVerificationEmail(user);
+        eventPublisher.publishEvent(new VerificationEmailEvent(user));
     }
 
     // ------------------- REFRESH TOKEN -------------------
@@ -157,15 +194,20 @@ public class AuthentificationServiceImpl implements AuthenticationService {
 
     // ------------------- FORGOT PASSWORD -------------------
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void generateResetToken(String email) throws Exception {
-        User user = userRepository.findByEmail(email).orElseThrow(() -> new Exception("Utilisateur non trouvé"));
+        User user = userRepository.findByEmail(email).orElse(null);
+        if (user == null) {
+            logger.info("Password reset ignored: unknown email");
+            return;
+        }
 
         String token = UUID.randomUUID().toString();
         user.setResetToken(token);
         user.setTokenExpiryDate(Instant.now().plus(1, ChronoUnit.HOURS));
         userRepository.save(user);
 
-        emailService.sendResetPasswordEmail(user.getEmail(), token);
+        eventPublisher.publishEvent(new PasswordResetEmailEvent(user.getEmail(), token));
     }
 
     // ------------------- RESET PASSWORD -------------------
