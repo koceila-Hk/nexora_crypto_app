@@ -240,6 +240,83 @@ class AuthentificationServiceImplTest {
     }
 
     @Test
+    void verifyUser_shouldCountWrongAttemptWithoutInvalidatingCode() {
+        User user = new User();
+        user.setEmail("test@example.com");
+        user.setVerificationCode("123456");
+        user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(10));
+        user.setVerificationAttempts(0);
+
+        VerifyUserDto dto = new VerifyUserDto();
+        dto.setEmail("test@example.com");
+        dto.setVerificationCode("654321");
+
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(user));
+
+        assertThrows(Exception.class, () -> authenticationService.verifyUser(dto));
+        assertEquals(1, user.getVerificationAttempts());
+        assertEquals("123456", user.getVerificationCode()); // code toujours valable
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void verifyUser_shouldInvalidateCodeAfterTooManyAttempts() {
+        User user = new User();
+        user.setEmail("test@example.com");
+        user.setVerificationCode("123456");
+        user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(10));
+        user.setVerificationAttempts(4); // 5e essai imminent
+
+        VerifyUserDto dto = new VerifyUserDto();
+        dto.setEmail("test@example.com");
+        dto.setVerificationCode("654321");
+
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(user));
+
+        assertThrows(Exception.class, () -> authenticationService.verifyUser(dto));
+        assertEquals(5, user.getVerificationAttempts());
+        assertNull(user.getVerificationCode()); // code effacé : il faut en redemander un
+        assertNull(user.getVerificationCodeExpiresAt());
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void verifyUser_shouldResetAttemptsOnSuccess() throws Exception {
+        User user = new User();
+        user.setEmail("test@example.com");
+        user.setVerificationCode("123456");
+        user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(10));
+        user.setVerificationAttempts(3);
+
+        VerifyUserDto dto = new VerifyUserDto();
+        dto.setEmail("test@example.com");
+        dto.setVerificationCode("123456");
+
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(user));
+
+        authenticationService.verifyUser(dto);
+
+        assertTrue(user.isEnabled());
+        assertEquals(0, user.getVerificationAttempts());
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void resendVerificationCode_shouldResetAttempts() throws Exception {
+        User user = new User();
+        user.setEmail("resend@example.com");
+        user.setEnabled(false);
+        user.setVerificationAttempts(5);
+
+        when(userRepository.findByEmail("resend@example.com")).thenReturn(Optional.of(user));
+
+        authenticationService.resendVerificationCode("resend@example.com");
+
+        assertEquals(0, user.getVerificationAttempts());
+        verify(userRepository).save(user);
+    }
+
+    @Test
     void resendVerificationCode_shouldGenerateAndSendNewCode() throws Exception {
         String email = "resend@example.com";
         User user = new User();
