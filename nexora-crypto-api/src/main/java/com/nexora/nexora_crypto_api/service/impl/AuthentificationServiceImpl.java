@@ -39,6 +39,9 @@ public class AuthentificationServiceImpl implements AuthenticationService {
     public static final String ACCOUNT_NOT_VERIFIED = "Compte non vérifié";
     public static final String PSEUDONYM_TAKEN = "Pseudo indisponible";
 
+    // Au-dela, le code est invalide et il faut en redemander un
+    static final int MAX_VERIFICATION_ATTEMPTS = 5;
+
     private static final Logger logger = LoggerFactory.getLogger(AuthentificationServiceImpl.class);
 
     @Autowired
@@ -90,6 +93,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         String code = String.valueOf(new SecureRandom().nextInt(900000) + 100000);
         user.setVerificationCode(code);
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(15));
+        user.setVerificationAttempts(0);
 
         userRepository.save(user);
         // Envoyé après le commit, en arrière-plan (AuthEmailListener)
@@ -123,17 +127,30 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         User user = userRepository.findByEmail(input.getEmail())
                 .orElseThrow(() -> new Exception("Utilisateur non trouvé"));
 
+        if (user.getVerificationCode() == null || user.getVerificationCodeExpiresAt() == null) {
+            throw new Exception("Code invalide");
+        }
+
         if (user.getVerificationCodeExpiresAt().isBefore(LocalDateTime.now())) {
             throw new Exception("Code expiré");
         }
 
         if (!user.getVerificationCode().equals(input.getVerificationCode())) {
+            int attempts = (user.getVerificationAttempts() == null ? 0 : user.getVerificationAttempts()) + 1;
+            user.setVerificationAttempts(attempts);
+            // Trop d'essais : le code devient inutilisable, meme s'il etait correct
+            if (attempts >= MAX_VERIFICATION_ATTEMPTS) {
+                user.setVerificationCode(null);
+                user.setVerificationCodeExpiresAt(null);
+            }
+            userRepository.save(user);
             throw new Exception("Code invalide");
         }
 
         user.setEnabled(true);
         user.setVerificationCode(null);
         user.setVerificationCodeExpiresAt(null);
+        user.setVerificationAttempts(0);
         userRepository.save(user);
     }
 
@@ -152,6 +169,7 @@ public class AuthentificationServiceImpl implements AuthenticationService {
         String code = String.valueOf(new SecureRandom().nextInt(900000) + 100000);
         user.setVerificationCode(code);
         user.setVerificationCodeExpiresAt(LocalDateTime.now().plusHours(1));
+        user.setVerificationAttempts(0);
         userRepository.save(user);
 
         eventPublisher.publishEvent(new VerificationEmailEvent(user));

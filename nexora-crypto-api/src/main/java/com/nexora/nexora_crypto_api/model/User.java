@@ -49,6 +49,9 @@ public class User implements UserDetails {
     private String resetToken;
     private Instant tokenExpiryDate;
 
+    @Column(name = "verification_attempts")
+    private Integer verificationAttempts;
+
     public User(String pseudonym, String email, String password) {
         this.pseudonym = pseudonym;
         this.email = email;
